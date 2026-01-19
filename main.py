@@ -13,7 +13,8 @@ class MorphologicalOperations:
         self.original_image = None
         self.current_image = None
         self.image_path = ""
-        self.structuring_element = np.ones((3, 3), dtype=np.uint8)  # Domyślny element 3x3
+        # Domyślny element strukturyzujący 3x3 - kwadrat
+        self.structuring_element = np.ones((3, 3), dtype=np.uint8)
         self.image_label = None
 
         self.setup_ui()
@@ -72,7 +73,6 @@ class MorphologicalOperations:
         ttk.Label(parent, text="Hit-or-Miss Operations:", font=('Arial', 10, 'bold')).pack(anchor=tk.W, pady=5)
 
         hitmiss_operations = [
-            ("Hit-or-Miss", self.apply_hit_or_miss),
             ("Thinning", self.apply_thinning),
             ("Thickening", self.apply_thickening)
         ]
@@ -83,8 +83,9 @@ class MorphologicalOperations:
         separator3 = ttk.Separator(parent, orient='horizontal')
         separator3.pack(fill=tk.X, pady=10)
 
-        self.current_se_label = ttk.Label(parent, text="Current SE: 3x3 all ones", wraplength=300)
+        self.current_se_label = ttk.Label(parent, text="Current SE: 3x3 square", wraplength=300)
         self.current_se_label.pack(pady=5)
+
 
     def load_image(self):
         file_path = filedialog.askopenfilename(
@@ -97,27 +98,29 @@ class MorphologicalOperations:
                 img = Image.open(file_path)
                 self.original_image = np.array(img)
 
-                # Zachowujemy oryginalny obraz bez konwersji
                 self.current_image = self.original_image.copy()
 
-                # Usuń napis "No image loaded"
                 if self.image_label:
                     self.image_label.destroy()
                     self.image_label = None
 
                 self.display_image()
-                messagebox.showinfo("Info",
-                                    "Image loaded. It will be automatically converted to binary when applying operations.")
+
             except Exception as e:
                 messagebox.showerror("Error", f"Failed to load image: {str(e)}")
 
-    def convert_to_binary(self, img):
+    def convert_to_binary_for_morphology(self, img):
         if len(img.shape) == 3:
             gray = 0.299 * img[:, :, 0] + 0.587 * img[:, :, 1] + 0.114 * img[:, :, 2]
-            binary = (gray > 128).astype(np.uint8) * 255
+            # Dla czarnej litery na białym tle: litera=1 (białe po konwersji), tło=0
+            binary = (gray < 128).astype(np.uint8)
         else:
-            binary = (img > 128).astype(np.uint8) * 255
+            binary = (img < 128).astype(np.uint8)
         return binary
+
+    def convert_for_display(self, binary_img):
+        # Dla wyświetlania: 1 (litera) → 0 (czarny), 0 (tło) → 255 (biały)
+        return ((1 - binary_img) * 255).astype(np.uint8)
 
     def save_image(self):
         if self.current_image is None:
@@ -156,6 +159,7 @@ class MorphologicalOperations:
             new_height = int(pil_image.height * ratio)
 
             pil_image = pil_image.resize((new_width, new_height), Image.Resampling.LANCZOS)
+
 
         self.tk_image = ImageTk.PhotoImage(pil_image)
         self.canvas.delete("all")
@@ -258,15 +262,15 @@ class MorphologicalOperations:
             return
 
         try:
-            # Konwertuj do binarnego przed operacją
-            binary_image = self.convert_to_binary(self.current_image)
+            # Konwertuj do binarnego dla morfologii
+            binary_image = self.convert_to_binary_for_morphology(self.current_image)
             result = operation_func(binary_image, self.structuring_element)
-            self.current_image = result
+            # Konwertuj wynik do wyświetlania
+            self.current_image = self.convert_for_display(result)
             self.display_image()
         except Exception as e:
             messagebox.showerror("Error", f"Operation failed: {str(e)}")
 
-    # Nowe metody wrapper do wywoływania z GUI
     def apply_dilation(self):
         self.apply_operation(self.dilation)
 
@@ -279,8 +283,6 @@ class MorphologicalOperations:
     def apply_closing(self):
         self.apply_operation(self.closing)
 
-    def apply_hit_or_miss(self):
-        self.apply_operation(self.hit_or_miss)
 
     def apply_thinning(self):
         if self.current_image is None:
@@ -288,9 +290,9 @@ class MorphologicalOperations:
             return
 
         try:
-            binary_image = self.convert_to_binary(self.current_image)
-            result = self.thinning(binary_image, self.structuring_element)
-            self.current_image = result
+            binary_image = self.convert_to_binary_for_morphology(self.current_image)
+            result = self.thinning(binary_image)
+            self.current_image = self.convert_for_display(result)
             self.display_image()
         except Exception as e:
             messagebox.showerror("Error", f"Operation failed: {str(e)}")
@@ -301,19 +303,23 @@ class MorphologicalOperations:
             return
 
         try:
-            binary_image = self.convert_to_binary(self.current_image)
-            result = self.thickening(binary_image, self.structuring_element)
-            self.current_image = result
+            binary_image = self.convert_to_binary_for_morphology(self.current_image)
+            result = self.thickening(binary_image)
+            self.current_image = self.convert_for_display(result)
             self.display_image()
         except Exception as e:
             messagebox.showerror("Error", f"Operation failed: {str(e)}")
 
-    # Oryginalne metody operacji morfologicznych
+    def get_reflected_se(self, se):
+        return np.flip(np.flip(se, 0), 1)
+
     def dilation(self, img, se):
         height, width = img.shape
         se_height, se_width = se.shape
         pad_h = se_height // 2
         pad_w = se_width // 2
+
+        se_reflected = self.get_reflected_se(se)
 
         padded_img = np.zeros((height + 2 * pad_h, width + 2 * pad_w), dtype=np.uint8)
         padded_img[pad_h:pad_h + height, pad_w:pad_w + width] = img
@@ -324,13 +330,17 @@ class MorphologicalOperations:
             for j in range(width):
                 region = padded_img[i:i + se_height, j:j + se_width]
 
-                max_val = 0
+                # Dylatacja jeśli jakikolwiek 1 w SE pokrywa się z 1 w regionie
+                dilated = False
                 for m in range(se_height):
                     for n in range(se_width):
-                        if se[m, n] == 1:
-                            max_val = max(max_val, region[m, n])
+                        if se_reflected[m, n] == 1 and region[m, n] == 1:
+                            dilated = True
+                            break
+                    if dilated:
+                        break
 
-                result[i, j] = max_val
+                result[i, j] = 1 if dilated else 0
 
         return result
 
@@ -349,99 +359,102 @@ class MorphologicalOperations:
             for j in range(width):
                 region = padded_img[i:i + se_height, j:j + se_width]
 
-                min_val = 255
+                eroded = True
                 for m in range(se_height):
                     for n in range(se_width):
-                        if se[m, n] == 1:
-                            min_val = min(min_val, region[m, n])
+                        if se[m, n] == 1 and region[m, n] == 0:
+                            eroded = False
+                            break
+                    if not eroded:
+                        break
 
-                result[i, j] = min_val
+                result[i, j] = 1 if eroded else 0
 
         return result
 
     def opening(self, img, se):
+        # 1. Erozja z SE
         eroded = self.erosion(img, se)
-        dilated = self.dilation(eroded, se)
-        return dilated
+        # 2. Dylatacja z odbitym SE
+        se_reflected = self.get_reflected_se(se)
+        opened = self.dilation(eroded, se_reflected)
+        return opened
 
     def closing(self, img, se):
-        dilated = self.dilation(img, se)
-        eroded = self.erosion(dilated, se)
-        return eroded
+        # 1. Dylatacja z odbitym SE
+        se_reflected = self.get_reflected_se(se)
+        dilated = self.dilation(img, se_reflected)
+        # 2. Erozja z SE
+        closed = self.erosion(dilated, se)
+        return closed
 
-    def hit_or_miss(self, img, se):
-        height, width = img.shape
-        se_height, se_width = se.shape
-        pad_h = se_height // 2
-        pad_w = se_width // 2
+    def hit_or_miss(self, img, se_hit, se_miss):
+        hit_part = self.erosion(img, se_hit)
 
-        padded_img = np.zeros((height + 2 * pad_h, width + 2 * pad_w), dtype=np.uint8)
-        padded_img[pad_h:pad_h + height, pad_w:pad_w + width] = img
+        img_complement = 1 - img
+        miss_part = self.erosion(img_complement, se_miss)
 
-        result = np.zeros_like(img)
-
-        for i in range(height):
-            for j in range(width):
-                region = padded_img[i:i + se_height, j:j + se_width]
-
-                hit = True
-                for m in range(se_height):
-                    for n in range(se_width):
-                        if se[m, n] == 1 and region[m, n] != 255:
-                            hit = False
-                            break
-                        if se[m, n] == 0 and region[m, n] == 255:
-                            hit = False
-                            break
-                    if not hit:
-                        break
-
-                result[i, j] = 255 if hit else 0
+        # AND obu części
+        result = np.logical_and(hit_part, miss_part).astype(np.uint8)
 
         return result
 
-    def thinning(self, img, se=None):
-        if se is None:
-            se = np.array([[0, 0, 0],
-                           [1, 1, 1],
-                           [0, 0, 0]], dtype=np.uint8)
-
+    def thinning(self, img):
         height, width = img.shape
         result = img.copy()
         changed = True
 
-        while changed:
-            changed = False
-            hitmiss_result = self.hit_or_miss(result, se)
+        # Maski do pocieniania (8 sąsiadów)
+        masks = [
+            np.array([[0, 0, 0], [0, 1, 0], [1, 1, 1]], dtype=np.uint8),  # P1
+            np.array([[0, 0, 0], [1, 1, 0], [0, 1, 0]], dtype=np.uint8),  # P2
+            np.array([[0, 0, 0], [1, 1, 1], [0, 1, 0]], dtype=np.uint8),  # P3
+            np.array([[0, 0, 0], [0, 1, 1], [0, 1, 0]], dtype=np.uint8),  # P4
+        ]
 
-            for i in range(height):
-                for j in range(width):
-                    if hitmiss_result[i, j] == 255:
-                        result[i, j] = 0
-                        changed = True
+        iteration = 0
+        while changed and iteration < 20:
+            changed = False
+            to_delete = []
+
+            for i in range(1, height - 1):
+                for j in range(1, width - 1):
+                    if result[i, j] == 1:
+                        # Pobierz sąsiedztwo 3x3
+                        neighborhood = result[i - 1:i + 2, j - 1:j + 2]
+
+                        p2, p3, p4 = neighborhood[0, 1], neighborhood[0, 2], neighborhood[1, 2]
+                        p6, p7, p8 = neighborhood[2, 1], neighborhood[2, 0], neighborhood[1, 0]
+                        p9 = neighborhood[0, 0]
+                        p5 = neighborhood[2, 2]
+
+                        neighbors = [p2, p3, p4, p6, p7, p8, p9, p5]
+                        non_zero = sum(neighbors)
+
+                        if 2 <= non_zero <= 6:
+                            transitions = 0
+                            for k in range(len(neighbors)):
+                                n1 = neighbors[k]
+                                n2 = neighbors[(k + 1) % len(neighbors)]
+                                if n1 == 0 and n2 == 1:
+                                    transitions += 1
+
+                            if transitions == 1:
+                                if (p2 * p4 * p6) == 0 and (p4 * p6 * p8) == 0:
+                                    to_delete.append((i, j))
+                                    changed = True
+
+            # Usuń zaznaczone piksele
+            for i, j in to_delete:
+                result[i, j] = 0
+
+            iteration += 1
 
         return result
 
-    def thickening(self, img, se=None):
-        if se is None:
-            se = np.array([[0, 0, 0],
-                           [1, 1, 1],
-                           [0, 0, 0]], dtype=np.uint8)
-
-        height, width = img.shape
-        result = img.copy()
-        changed = True
-
-        while changed:
-            changed = False
-            hitmiss_result = self.hit_or_miss(result, se)
-
-            for i in range(height):
-                for j in range(width):
-                    if hitmiss_result[i, j] == 255:
-                        result[i, j] = 255
-                        changed = True
-
+    def thickening(self, img):
+        se_large = np.ones((5, 5), dtype=np.uint8)
+        result = self.dilation(img, se_large)
         return result
 
 
